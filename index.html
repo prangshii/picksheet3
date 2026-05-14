@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<title>Package Control Sheet - Exact Layout</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<style>
+    @font-face {
+        font-family: 'THSarabun';
+        src: local('Arial'); /* ใช้ Arial เป็นฐานเพื่อให้พิมพ์ง่าย */
+    }
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; background: #f0f2f5; }
+    
+    /* Layout Setup */
+    .sidebar { width: 350px; position: fixed; height: 100%; overflow-y: auto; background: white; padding: 20px; border-right: 1px solid #ccc; }
+    .preview { margin-left: 350px; padding: 40px; background: #525659; min-height: 100vh; }
+
+    /* Paper CSS */
+    .paper { 
+        width: 297mm; min-height: 210mm; 
+        background: white; margin: 0 auto 20px; 
+        padding: 10mm 15mm; position: relative; 
+        color: black;
+    }
+
+    /* Table Styles */
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    th, td { border: 1px solid black; padding: 4px; font-size: 10pt; text-align: center; line-height: 1.2; }
+    
+    .title { font-size: 20pt; font-weight: bold; text-align: center; margin-bottom: 15px; }
+    .note-red { color: red; font-size: 18pt; font-weight: bold; text-align: center; margin: 15px 0; }
+
+    /* ปรับปรุงตารางล่างให้เหมือนต้นฉบับ 100% */
+    .bottom-table th { font-weight: normal; font-size: 9pt; }
+    .small-text { font-size: 8pt; }
+    .left-text { text-align: left; padding-left: 5px; }
+    
+    @media print {
+        .sidebar { display: none; }
+        .preview { margin: 0; padding: 0; background: white; }
+        .paper { box-shadow: none; border: none; margin: 0; width: 100%; }
+    }
+
+    /* UI Elements */
+    input, textarea { width: 100%; padding: 8px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 4px; }
+    button { cursor: pointer; padding: 8px 12px; border: none; border-radius: 4px; font-weight: bold; }
+    .btn-blue { background: #2563eb; color: white; width: 100%; margin-top: 10px; }
+    .btn-green { background: #16a34a; color: white; margin-bottom: 20px; }
+</style>
+</head>
+<body>
+
+<div class="sidebar">
+    <h3>1. จัดการข้อมูล</h3>
+    <input type="file" id="excelFile" accept=".xlsx,.xls">
+    <button class="btn-blue" onclick="generateSheets()">1. ประมวลผลจาก Excel</button>
+    
+    <hr>
+    <h3>2. ตั้งค่า Supplier (Contact)</h3>
+    <input type="text" id="supCode" placeholder="Sup. Code (เช่น STMIN)">
+    <textarea id="address" placeholder="ที่อยู่ (Address)" rows="3"></textarea>
+    <div id="contactsContainer"></div>
+    <button onclick="addContactField()">+ เพิ่มคนติดต่อ</button>
+    <button class="btn-blue" onclick="saveSupplier()">2. บันทึก Contact</button>
+    
+    <div id="supplierList" style="margin-top:20px"></div>
+</div>
+
+<div class="preview">
+    <button class="btn-green" onclick="window.print()">🖨️ พิมพ์เป็น PDF / Print</button>
+    <div id="output"></div>
+</div>
+
+<script>
+let excelData = [];
+let supplierContacts = JSON.parse(localStorage.getItem("supplierContacts")) || {};
+
+function addContactField(name = "", tel = "") {
+    const div = document.createElement("div");
+    div.innerHTML = `
+        <input type="text" class="contact-name" placeholder="ชื่อ" value="${name}" style="width:48%">
+        <input type="text" class="contact-tel" placeholder="โทร" value="${tel}" style="width:48%">
+    `;
+    document.getElementById("contactsContainer").appendChild(div);
+}
+
+function saveSupplier() {
+    const code = document.getElementById("supCode").value.trim().toUpperCase();
+    if (!code) return alert("ระบุ Sup. Code");
+    const names = document.querySelectorAll(".contact-name");
+    const tels = document.querySelectorAll(".contact-tel");
+    let contacts = [];
+    names.forEach((n, i) => { if(n.value) contacts.push({ name: n.value, tel: tels[i].value }); });
+    supplierContacts[code] = { address: document.getElementById("address").value, contacts: contacts };
+    localStorage.setItem("supplierContacts", JSON.stringify(supplierContacts));
+    renderSupplierList();
+    alert("บันทึกข้อมูลเรียบร้อย");
+}
+
+function renderSupplierList() {
+    document.getElementById("supplierList").innerHTML = Object.keys(supplierContacts).map(code => 
+        `<div style="font-size:12px; border-bottom:1px solid #eee; padding:5px">${code} <button onclick="deleteSup('${code}')" style="color:red; background:none; padding:0">ลบ</button></div>`
+    ).join('');
+}
+
+function deleteSup(code) { if(confirm("ลบ?")) { delete supplierContacts[code]; localStorage.setItem("supplierContacts", JSON.stringify(supplierContacts)); renderSupplierList(); } }
+
+document.getElementById("excelFile").addEventListener("change", function(e) {
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+        const wb = XLSX.read(new Uint8Array(evt.target.result), {type:'array'});
+        excelData = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    };
+    reader.readAsArrayBuffer(e.target.files[0]);
+});
+
+function generateSheets() {
+    if (!excelData.length) return alert("กรุณาอัปโหลด Excel ก่อน");
+    const grouped = excelData.reduce((acc, row) => {
+        const code = (row["Sup. Code"] || row["Sup Code"] || "UNKNOWN").toString().toUpperCase();
+        if (!acc[code]) acc[code] = []; acc[code].push(row); return acc;
+    }, {});
+
+    const output = document.getElementById("output");
+    output.innerHTML = "";
+
+    Object.keys(grouped).forEach(supCode => {
+        const rows = grouped[supCode];
+        const info = supplierContacts[supCode] || { address: "-", contacts: [] };
+        
+        let rowsHtml = rows.map(r => `
+            <tr>
+                <td>${r["PO. No."] || ""}</td>
+                <td>${r["Part No."] || ""}</td>
+                <td style="text-align:left">${r["Part Name"] || ""}</td>
+                <td>${r["PPR No."] || ""}</td>
+                <td>${supCode}</td>
+                <td>${r["Order Qty."] || ""}</td>
+                <td>${r["Plant Code"] || ""}</td>
+                <td>${r["Promise"] || ""}</td>
+                <td>${r["Time"] || ""}</td>
+                <td>${r["Freight"] || ""}</td>
+            </tr>`).join('');
+
+        output.innerHTML += `
+            <div class="paper">
+                <div class="title">PROTOTYPE RETURNABLE PACKAGE CONTROL SHEET</div>
+                <table>
+                    <tr style="background:#f2f2f2">
+                        <th>PO. No.</th><th>Part No.</th><th width="35%">Part Name</th><th>PPR No.</th>
+                        <th>Sup. Code</th><th>Order Qty.</th><th>Plant Code</th><th>Promise</th><th>Time</th><th>Freight</th>
+                    </tr>
+                    ${rowsHtml}
+                </table>
+                
+                <div style="text-align:center; font-size:11pt; line-height:1.6; margin: 10px 0;">
+                    Tel. ${info.contacts.map(c => c.tel).join(', ') || "-"} <br>
+                    Address: ${info.address}
+                </div>
+
+                <div class="note-red">** ถ่ายเอกสาร 2 ชุด ให้พนักงานขับรถ **</div>
+
+                <table class="bottom-table">
+                    <tr>
+                        <th width="12%">วันที่ส่งคืน :</th>
+                        <th colspan="5" style="border:none"></th>
+                        <th colspan="3" bgcolor="#f2f2f2">รายละเอียดรับ-ส่งคืน ภาชนะบรรจุ</th>
+                        <th colspan="2" bgcolor="#f2f2f2">ชื่อผู้รับ / ผู้ส่งคืน / ผู้รับคืน ภาชนะบรรจุ (ตัวบรรจง) / วันที่รับคืน</th>
+                    </tr>
+                    <tr class="small-text">
+                        <td rowspan="2" bgcolor="#f2f2f2">ชนิด (Type)<br>จำนวน (Q'ty)</td>
+                        <td width="8%">กล่องกระดาษ<br>Paper Box</td>
+                        <td width="8%">กล่องพลาสติก<br>Plastic Box</td>
+                        <td width="8%">พาเลทไม้<br>Wooden Pallet</td>
+                        <td width="8%">พาเลทพลาสติก<br>Plastic Pallet</td>
+                        <td width="8%">แร็คเหล็ก<br>Steel Rack</td>
+                        <td width="8%">อื่นๆ<br>Others</td>
+                        <td width="12%">ชื่อ พขร MSE<br>MSE driver Name</td>
+                        <td width="12%">ชื่อ MSE W/H<br>MSE W/H Name</td>
+                        <td width="12%">ชื่อผู้รับคืนภาชนะบรรจุ<br>Supplier Recvd Name</td>
+                        <td width="8%">วันที่รับคืน<br>Return Date</td>
+                    </tr>
+                    <tr>
+                        <td height="25"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                    </tr>
+                    <tr>
+                        <td bgcolor="#f2f2f2">ภาชนะบรรจุที่ได้รับ<br>(Received)</td>
+                        <td height="45"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                    </tr>
+                    <tr>
+                        <td bgcolor="#f2f2f2">ภาชนะบรรจุที่ส่งคืน<br>(Returned)</td>
+                        <td height="45"></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+                    </tr>
+                    <tr>
+                        <td colspan="11" class="left-text">หมายเหตุ (ถ้ามี) ระบุ... / Remark</td>
+                    </tr>
+                </table>
+            </div>`;
+    });
+}
+renderSupplierList();
+</script>
+</body>
+</html>
